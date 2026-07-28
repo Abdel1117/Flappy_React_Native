@@ -1,0 +1,361 @@
+import { useAudioPlayer } from "expo-audio";
+import { useEffect, useRef, useState } from "react";
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { GAME, Palette } from "../constants/theme";
+
+type Pipe = {
+  id: number;
+  x: number;
+  gapY: number;
+};
+
+type Status = "ready" | "playing" | "over";
+
+type Props = {
+  palette: Palette;
+  soundEnabled: boolean;
+  highScore: number;
+  onExit: () => void;
+  onGameOver: (score: number) => void;
+};
+
+function randomGapY(groundY: number) {
+  const margin = 70;
+  const min = margin + GAME.pipeGap / 2;
+  const max = groundY - margin - GAME.pipeGap / 2;
+  return min + Math.random() * (max - min);
+}
+
+export default function GameScreen({
+  palette,
+  soundEnabled,
+  highScore,
+  onExit,
+  onGameOver,
+}: Props) {
+  const { width, height } = useWindowDimensions();
+  const groundY = height - GAME.groundHeight;
+  const birdX = Math.round(width * 0.28);
+
+  const flapPlayer = useAudioPlayer(require("../assets/sounds/flap.wav"));
+  const pointPlayer = useAudioPlayer(require("../assets/sounds/point.wav"));
+  const hitPlayer = useAudioPlayer(require("../assets/sounds/hit.wav"));
+
+  const [status, setStatus] = useState<Status>("ready");
+  const [birdY, setBirdY] = useState(height / 2 - GAME.birdSize / 2);
+  const [pipes, setPipes] = useState<Pipe[]>([]);
+  const [score, setScore] = useState(0);
+
+  const velocityRef = useRef(0);
+  const rafRef = useRef<number | null>(null);
+  const lastTimeRef = useRef<number | null>(null);
+  const nextPipeIdRef = useRef(0);
+  const scoredIdsRef = useRef<Set<number>>(new Set());
+
+  function playSound(player: ReturnType<typeof useAudioPlayer>) {
+    if (!soundEnabled) return;
+    player.seekTo(0);
+    player.play();
+  }
+
+  function startGame() {
+    velocityRef.current = 0;
+    scoredIdsRef.current = new Set();
+    nextPipeIdRef.current = 1;
+    setBirdY(height / 2 - GAME.birdSize / 2);
+    setPipes([
+      { id: 0, x: width + 140, gapY: randomGapY(groundY) },
+    ]);
+    setScore(0);
+    setStatus("playing");
+  }
+
+  function flap() {
+    velocityRef.current = GAME.flapVelocity;
+    playSound(flapPlayer);
+  }
+
+  function handlePress() {
+    if (status === "ready") {
+      startGame();
+    } else if (status === "playing") {
+      flap();
+    }
+  }
+
+  function endGame() {
+    playSound(hitPlayer);
+    onGameOver(score);
+    setStatus("over");
+  }
+
+  // Physics + world update loop
+  useEffect(() => {
+    if (status !== "playing") return;
+    lastTimeRef.current = null;
+
+    function step(time: number) {
+      if (lastTimeRef.current == null) lastTimeRef.current = time;
+      const dt = Math.min((time - lastTimeRef.current) / 1000, 0.032);
+      lastTimeRef.current = time;
+
+      velocityRef.current = Math.min(
+        velocityRef.current + GAME.gravity * dt,
+        GAME.maxFallVelocity
+      );
+
+      setBirdY((prevY) => prevY + velocityRef.current * dt);
+
+      setPipes((prevPipes) => {
+        const moved = prevPipes
+          .map((p) => ({ ...p, x: p.x - GAME.pipeSpeed * dt }))
+          .filter((p) => p.x + GAME.pipeWidth > -20);
+
+        const last = moved[moved.length - 1];
+        if (!last || width - last.x >= GAME.pipeInterval) {
+          moved.push({
+            id: nextPipeIdRef.current++,
+            x: width + GAME.pipeWidth,
+            gapY: randomGapY(groundY),
+          });
+        }
+        return moved;
+      });
+
+      rafRef.current = requestAnimationFrame(step);
+    }
+
+    rafRef.current = requestAnimationFrame(step);
+    return () => {
+      if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, width, height]);
+
+  // Collision + scoring, runs after every physics update
+  useEffect(() => {
+    if (status !== "playing") return;
+
+    if (birdY <= 0 || birdY + GAME.birdSize >= groundY) {
+      endGame();
+      return;
+    }
+
+    const birdLeft = birdX;
+    const birdRight = birdX + GAME.birdSize;
+
+    for (const pipe of pipes) {
+      const pipeLeft = pipe.x;
+      const pipeRight = pipe.x + GAME.pipeWidth;
+      const overlapsX = birdRight > pipeLeft && birdLeft < pipeRight;
+
+      if (overlapsX) {
+        const gapTop = pipe.gapY - GAME.pipeGap / 2;
+        const gapBottom = pipe.gapY + GAME.pipeGap / 2;
+        if (birdY < gapTop || birdY + GAME.birdSize > gapBottom) {
+          endGame();
+          return;
+        }
+      }
+
+      if (!scoredIdsRef.current.has(pipe.id) && pipeRight < birdLeft) {
+        scoredIdsRef.current.add(pipe.id);
+        setScore((s) => s + 1);
+        playSound(pointPlayer);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [birdY, pipes, status]);
+
+  const rotation = Math.max(
+    -25,
+    Math.min(70, (velocityRef.current / GAME.maxFallVelocity) * 90)
+  );
+
+  return (
+    <Pressable style={styles.flex} onPress={handlePress}>
+      <View style={[styles.sky, { backgroundColor: palette.sky[0] }]}>
+        {pipes.map((pipe) => {
+          const gapTop = pipe.gapY - GAME.pipeGap / 2;
+          const gapBottom = pipe.gapY + GAME.pipeGap / 2;
+          return (
+            <View key={pipe.id}>
+              <View
+                style={[
+                  styles.pipe,
+                  {
+                    left: pipe.x,
+                    top: 0,
+                    height: gapTop,
+                    width: GAME.pipeWidth,
+                    backgroundColor: palette.pipe,
+                    borderColor: palette.pipeEdge,
+                  },
+                ]}
+              />
+              <View
+                style={[
+                  styles.pipe,
+                  {
+                    left: pipe.x,
+                    top: gapBottom,
+                    height: groundY - gapBottom,
+                    width: GAME.pipeWidth,
+                    backgroundColor: palette.pipe,
+                    borderColor: palette.pipeEdge,
+                  },
+                ]}
+              />
+            </View>
+          );
+        })}
+
+        <View
+          style={[
+            styles.bird,
+            {
+              left: birdX,
+              top: birdY,
+              backgroundColor: palette.bird,
+              borderColor: palette.birdWing,
+              transform: [{ rotate: `${rotation}deg` }],
+            },
+          ]}
+        />
+
+        <View
+          style={[
+            styles.ground,
+            {
+              height: GAME.groundHeight,
+              backgroundColor: palette.ground,
+              borderTopColor: palette.groundDetail,
+            },
+          ]}
+        />
+
+        <View style={styles.scoreWrap} pointerEvents="none">
+          <Text style={styles.scoreText}>{score}</Text>
+        </View>
+
+        {status === "ready" && (
+          <View style={styles.centerOverlay} pointerEvents="none">
+            <Text style={styles.hintText}>Touche l'écran pour voler</Text>
+          </View>
+        )}
+
+        {status === "over" && (
+          <View style={styles.centerOverlay}>
+            <View style={styles.panel}>
+              <Text style={styles.panelTitle}>Perdu !</Text>
+              <Text style={styles.panelScore}>Score : {score}</Text>
+              <Text style={styles.panelBest}>
+                Meilleur score : {Math.max(score, highScore)}
+              </Text>
+              <Pressable style={styles.button} onPress={startGame}>
+                <Text style={styles.buttonText}>Rejouer</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.button, styles.buttonSecondary]}
+                onPress={onExit}
+              >
+                <Text style={styles.buttonText}>Menu</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
+      </View>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  sky: { flex: 1, overflow: "hidden" },
+  pipe: {
+    position: "absolute",
+    borderWidth: 3,
+    borderRadius: 4,
+  },
+  bird: {
+    position: "absolute",
+    width: GAME.birdSize,
+    height: GAME.birdSize,
+    borderRadius: GAME.birdSize / 2,
+    borderWidth: 3,
+  },
+  ground: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderTopWidth: 4,
+  },
+  scoreWrap: {
+    position: "absolute",
+    top: 60,
+    left: 0,
+    right: 0,
+    alignItems: "center",
+  },
+  scoreText: {
+    fontSize: 56,
+    fontWeight: "800",
+    color: "#fff",
+    textShadowColor: "rgba(0,0,0,0.35)",
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 3,
+  },
+  centerOverlay: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  hintText: {
+    fontSize: 18,
+    fontWeight: "600",
+    color: "#fff",
+    backgroundColor: "rgba(0,0,0,0.3)",
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 12,
+    overflow: "hidden",
+  },
+  panel: {
+    backgroundColor: "rgba(20,20,20,0.9)",
+    borderRadius: 20,
+    paddingVertical: 28,
+    paddingHorizontal: 32,
+    alignItems: "center",
+    minWidth: 260,
+  },
+  panelTitle: {
+    fontSize: 26,
+    fontWeight: "800",
+    color: "#fff",
+    marginBottom: 12,
+  },
+  panelScore: { fontSize: 18, color: "#fff", marginBottom: 4 },
+  panelBest: { fontSize: 16, color: "#ddd", marginBottom: 20 },
+  button: {
+    backgroundColor: "#FFC94D",
+    paddingVertical: 12,
+    paddingHorizontal: 32,
+    borderRadius: 12,
+    marginTop: 8,
+    minWidth: 180,
+    alignItems: "center",
+  },
+  buttonSecondary: { backgroundColor: "#666" },
+  buttonText: { fontSize: 16, fontWeight: "700", color: "#222" },
+});
