@@ -17,6 +17,50 @@ type Pipe = {
 
 type Status = "ready" | "playing" | "over";
 
+const BUTTON_COLORS = {
+  primary: {
+    base: "#FFC94D",
+    border: "#D98E1B",
+    sheen: "rgba(255,255,255,0.55)",
+    shade: "rgba(150,80,0,0.25)",
+  },
+  secondary: {
+    base: "#7A7A7A",
+    border: "#4E4E4E",
+    sheen: "rgba(255,255,255,0.3)",
+    shade: "rgba(0,0,0,0.25)",
+  },
+};
+
+function GameButton({
+  label,
+  onPress,
+  variant = "primary",
+}: {
+  label: string;
+  onPress: () => void;
+  variant?: keyof typeof BUTTON_COLORS;
+}) {
+  const colors = BUTTON_COLORS[variant];
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.button,
+        {
+          backgroundColor: colors.base,
+          borderColor: colors.border,
+          transform: [{ scale: pressed ? 0.96 : 1 }],
+        },
+      ]}
+    >
+      <View style={[styles.buttonSheen, { backgroundColor: colors.sheen }]} />
+      <View style={[styles.buttonShade, { backgroundColor: colors.shade }]} />
+      <Text style={styles.buttonText}>{label}</Text>
+    </Pressable>
+  );
+}
+
 type Props = {
   palette: Palette;
   soundEnabled: boolean;
@@ -258,15 +302,8 @@ export default function GameScreen({
               <Text style={styles.panelBest}>
                 Meilleur score : {Math.max(score, highScore)}
               </Text>
-              <Pressable style={styles.button} onPress={startGame}>
-                <Text style={styles.buttonText}>Rejouer</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.button, styles.buttonSecondary]}
-                onPress={onExit}
-              >
-                <Text style={styles.buttonText}>Menu</Text>
-              </Pressable>
+              <GameButton label="Rejouer" onPress={startGame} />
+              <GameButton label="Menu" variant="secondary" onPress={onExit} />
             </View>
           </View>
         )}
@@ -348,14 +385,42 @@ const styles = StyleSheet.create({
   panelScore: { fontSize: 18, color: "#fff", marginBottom: 4 },
   panelBest: { fontSize: 16, color: "#ddd", marginBottom: 20 },
   button: {
-    backgroundColor: "#FFC94D",
     paddingVertical: 12,
     paddingHorizontal: 32,
-    borderRadius: 12,
+    borderRadius: 16,
+    borderWidth: 3,
     marginTop: 8,
     minWidth: 180,
     alignItems: "center",
+    overflow: "hidden",
+    elevation: 4,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3,
   },
-  buttonSecondary: { backgroundColor: "#666" },
-  buttonText: { fontSize: 16, fontWeight: "700", color: "#222" },
+  buttonSheen: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: "50%",
+    borderTopLeftRadius: 13,
+    borderTopRightRadius: 13,
+  },
+  buttonShade: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: "30%",
+  },
+  buttonText: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#222",
+    textShadowColor: "rgba(255,255,255,0.4)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 0,
+  },
 });
