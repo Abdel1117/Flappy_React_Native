@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   Animated,
   Easing,
+  Image,
   Pressable,
   StyleSheet,
   Text,
@@ -96,6 +97,9 @@ function ScorePopup({
 
 type Status = "ready" | "playing" | "over";
 
+const BACKGROUND = require("../assets/images/background.jpg");
+const BACKGROUND_SIZE = Image.resolveAssetSource(BACKGROUND);
+
 const BUTTON_COLORS = {
   primary: {
     base: "#FFC94D",
@@ -166,6 +170,15 @@ export default function GameScreen({
   const groundY = height - GAME.groundHeight;
   const birdX = Math.round(width * 0.28);
 
+  // Background fills the screen height (or width, if the screen is wider);
+  // tiles alternate normal / mirrored so the edges always line up.
+  const bgScale = Math.max(
+    height / BACKGROUND_SIZE.height,
+    width / BACKGROUND_SIZE.width
+  );
+  const bgWidth = BACKGROUND_SIZE.width * bgScale;
+  const bgHeight = BACKGROUND_SIZE.height * bgScale;
+
   const flapPlayer = useAudioPlayer(require("../assets/sounds/flap.wav"));
   const pointPlayer = useAudioPlayer(require("../assets/sounds/point.wav"));
   const hitPlayer = useAudioPlayer(require("../assets/sounds/hit.wav"));
@@ -175,6 +188,7 @@ export default function GameScreen({
   const [pipes, setPipes] = useState<Pipe[]>([]);
   const [score, setScore] = useState(0);
   const [popups, setPopups] = useState<Popup[]>([]);
+  const [bgOffset, setBgOffset] = useState(0);
 
   const velocityRef = useRef(0);
   const rafRef = useRef<number | null>(null);
@@ -241,6 +255,7 @@ export default function GameScreen({
       );
 
       setBirdY((prevY) => prevY + velocityRef.current * dt);
+      setBgOffset((o) => (o + GAME.backgroundSpeed * dt) % (2 * bgWidth));
 
       setPipes((prevPipes) => {
         const moved = prevPipes
@@ -319,6 +334,26 @@ export default function GameScreen({
   return (
     <Pressable style={styles.flex} onPress={handlePress}>
       <View style={[styles.sky, { backgroundColor: palette.sky[0] }]}>
+        {[0, 1, 2].map((i) => (
+          <Image
+            key={i}
+            source={BACKGROUND}
+            style={[
+              styles.background,
+              {
+                left: Math.round(i * bgWidth - bgOffset),
+                // +1 px overlap hides sub-pixel seams between tiles
+                width: Math.ceil(bgWidth) + 1,
+                height: bgHeight,
+                transform: i === 1 ? [{ scaleX: -1 }] : [],
+              },
+            ]}
+          />
+        ))}
+        <View
+          style={[styles.skyOverlay, { backgroundColor: palette.skyOverlay }]}
+        />
+
         {pipes.map((pipe) => {
           const gapTop = pipe.gapY - GAME.pipeGap / 2;
           const gapBottom = pipe.gapY + GAME.pipeGap / 2;
@@ -418,6 +453,13 @@ export default function GameScreen({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   sky: { flex: 1, overflow: "hidden" },
+  background: {
+    position: "absolute",
+    top: 0,
+  },
+  skyOverlay: {
+    ...StyleSheet.absoluteFillObject,
+  },
   pipe: {
     position: "absolute",
     borderWidth: 3,

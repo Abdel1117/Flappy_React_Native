@@ -1,5 +1,7 @@
 export type Palette = {
   sky: [string, string];
+  // Tint laid over the background image (keeps pipe/bird contrast per palette)
+  skyOverlay: string;
   pipe: string;
   pipeEdge: string;
   bird: string;
@@ -10,6 +12,7 @@ export type Palette = {
 
 export const NORMAL_PALETTE: Palette = {
   sky: ["#4EC0CA", "#82D6DE"],
+  skyOverlay: "transparent",
   pipe: "#4CAF50",
   pipeEdge: "#2E7D32",
   bird: "#FFC94D",
@@ -22,6 +25,7 @@ export const NORMAL_PALETTE: Palette = {
 // color-vision deficiency (protanopia, deuteranopia, tritanopia).
 export const COLORBLIND_PALETTE: Palette = {
   sky: ["#1B2A4A", "#3A5A8C"],
+  skyOverlay: "rgba(27,42,74,0.8)",
   pipe: "#005FA3",
   pipeEdge: "#003D6B",
   bird: "#FF7A00",
@@ -41,4 +45,5 @@ export const GAME = {
   birdSize: 34,
   groundHeight: 90,
   pointsPerPipe: 10,
+  backgroundSpeed: 30, // px/s, slower than pipes for a parallax effect
 };
