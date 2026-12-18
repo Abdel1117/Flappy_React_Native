@@ -1,6 +1,8 @@
 import { useAudioPlayer } from "expo-audio";
 import { useEffect, useRef, useState } from "react";
 import {
+  Animated,
+  Easing,
   Pressable,
   StyleSheet,
   Text,
@@ -14,6 +16,83 @@ type Pipe = {
   x: number;
   gapY: number;
 };
+
+type Popup = {
+  id: number;
+  x: number;
+  y: number;
+};
+
+// "+10" that punches in next to the bird, holds, then floats up and fades
+// out — like the score popups in Call of Duty.
+function ScorePopup({
+  x,
+  y,
+  onDone,
+}: {
+  x: number;
+  y: number;
+  onDone: () => void;
+}) {
+  const scale = useRef(new Animated.Value(1.9)).current;
+  const opacity = useRef(new Animated.Value(0)).current;
+  const rise = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const anim = Animated.sequence([
+      Animated.parallel([
+        Animated.timing(opacity, {
+          toValue: 1,
+          duration: 60,
+          useNativeDriver: true,
+        }),
+        Animated.timing(scale, {
+          toValue: 1,
+          duration: 180,
+          easing: Easing.out(Easing.back(3)),
+          useNativeDriver: true,
+        }),
+      ]),
+      Animated.delay(320),
+      Animated.parallel([
+        Animated.timing(rise, {
+          toValue: -40,
+          duration: 450,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(opacity, {
+          toValue: 0,
+          duration: 450,
+          easing: Easing.in(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ]),
+    ]);
+    anim.start(({ finished }) => {
+      if (finished) onDone();
+    });
+    return () => anim.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <Animated.Text
+      pointerEvents="none"
+      style={[
+        styles.popupText,
+        {
+          left: x,
+          top: y,
+          opacity,
+          transform: [{ translateY: rise }, { scale }],
+        },
+      ]}
+    >
+      +{GAME.pointsPerPipe}
+    </Animated.Text>
+  );
+}
 
 type Status = "ready" | "playing" | "over";
 
@@ -95,12 +174,18 @@ export default function GameScreen({
   const [birdY, setBirdY] = useState(height / 2 - GAME.birdSize / 2);
   const [pipes, setPipes] = useState<Pipe[]>([]);
   const [score, setScore] = useState(0);
+  const [popups, setPopups] = useState<Popup[]>([]);
 
   const velocityRef = useRef(0);
   const rafRef = useRef<number | null>(null);
   const lastTimeRef = useRef<number | null>(null);
   const nextPipeIdRef = useRef(0);
+  const nextPopupIdRef = useRef(0);
   const scoredIdsRef = useRef<Set<number>>(new Set());
+
+  function removePopup(id: number) {
+    setPopups((prev) => prev.filter((p) => p.id !== id));
+  }
 
   function playSound(player: ReturnType<typeof useAudioPlayer>) {
     if (!soundEnabled) return;
@@ -117,6 +202,7 @@ export default function GameScreen({
       { id: 0, x: width + 140, gapY: randomGapY(groundY) },
     ]);
     setScore(0);
+    setPopups([]);
     setStatus("playing");
   }
 
@@ -210,7 +296,15 @@ export default function GameScreen({
 
       if (!scoredIdsRef.current.has(pipe.id) && pipeRight < birdLeft) {
         scoredIdsRef.current.add(pipe.id);
-        setScore((s) => s + 1);
+        setScore((s) => s + GAME.pointsPerPipe);
+        setPopups((prev) => [
+          ...prev,
+          {
+            id: nextPopupIdRef.current++,
+            x: birdX + GAME.birdSize + 8,
+            y: Math.max(birdY - 28, 40),
+          },
+        ]);
         playSound(pointPlayer);
       }
     }
@@ -284,6 +378,15 @@ export default function GameScreen({
           ]}
         />
 
+        {popups.map((p) => (
+          <ScorePopup
+            key={p.id}
+            x={p.x}
+            y={p.y}
+            onDone={() => removePopup(p.id)}
+          />
+        ))}
+
         <View style={styles.scoreWrap} pointerEvents="none">
           <Text style={styles.scoreText}>{score}</Text>
         </View>
@@ -348,6 +451,16 @@ const styles = StyleSheet.create({
     textShadowColor: "rgba(0,0,0,0.35)",
     textShadowOffset: { width: 0, height: 2 },
     textShadowRadius: 3,
+  },
+  popupText: {
+    position: "absolute",
+    fontSize: 30,
+    fontWeight: "900",
+    letterSpacing: 1,
+    color: "#FFE14D",
+    textShadowColor: "rgba(0,0,0,0.75)",
+    textShadowOffset: { width: 1, height: 2 },
+    textShadowRadius: 2,
   },
   centerOverlay: {
     position: "absolute",

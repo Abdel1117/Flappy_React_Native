@@ -40,4 +40,5 @@ export const GAME = {
   pipeInterval: 260, // horizontal px between pipe spawns
   birdSize: 34,
   groundHeight: 90,
+  pointsPerPipe: 10,
 };
