@@ -159,6 +159,25 @@ function randomGapY(groundY: number) {
   return min + Math.random() * (max - min);
 }
 
+// The bird is drawn as a circle, so it is tested as one: a square hitbox would
+// hit pipe corners with the empty space around the bird.
+function birdHitsRect(
+  birdX: number,
+  birdY: number,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number
+) {
+  const radius = GAME.birdSize / 2;
+  const cx = birdX + radius;
+  const cy = birdY + radius;
+  // Distance from the bird's center to the closest point of the rectangle
+  const dx = cx - Math.max(left, Math.min(cx, right));
+  const dy = cy - Math.max(top, Math.min(cy, bottom));
+  return dx * dx + dy * dy < radius * radius;
+}
+
 export default function GameScreen({
   palette,
   soundEnabled,
@@ -190,6 +209,10 @@ export default function GameScreen({
   const [popups, setPopups] = useState<Popup[]>([]);
   const [bgOffset, setBgOffset] = useState(0);
 
+  // The loop works on these refs; the matching states only mirror them for
+  // rendering.
+  const birdYRef = useRef(birdY);
+  const pipesRef = useRef<Pipe[]>(pipes);
   const velocityRef = useRef(0);
   const rafRef = useRef<number | null>(null);
   const lastTimeRef = useRef<number | null>(null);
@@ -211,10 +234,12 @@ export default function GameScreen({
     velocityRef.current = 0;
     scoredIdsRef.current = new Set();
     nextPipeIdRef.current = 1;
-    setBirdY(height / 2 - GAME.birdSize / 2);
-    setPipes([
+    birdYRef.current = height / 2 - GAME.birdSize / 2;
+    pipesRef.current = [
       { id: 0, x: width + 140, gapY: randomGapY(groundY) },
-    ]);
+    ];
+    setBirdY(birdYRef.current);
+    setPipes(pipesRef.current);
     setScore(0);
     setPopups([]);
     setStatus("playing");
@@ -233,13 +258,38 @@ export default function GameScreen({
     }
   }
 
-  function endGame() {
-    playSound(hitPlayer);
-    onGameOver(score);
-    setStatus("over");
+  // Scores the pipes that were just passed; returns true if the bird crashed.
+  function checkCollisions(y: number, currentPipes: Pipe[]) {
+    if (y <= 0 || y + GAME.birdSize >= groundY) return true;
+
+    for (const pipe of currentPipes) {
+      const pipeRight = pipe.x + GAME.pipeWidth;
+      const gapTop = pipe.gapY - GAME.pipeGap / 2;
+      const gapBottom = pipe.gapY + GAME.pipeGap / 2;
+
+      if (
+        birdHitsRect(birdX, y, pipe.x, 0, pipeRight, gapTop) ||
+        birdHitsRect(birdX, y, pipe.x, gapBottom, pipeRight, groundY)
+      ) {
+        return true;
+      }
+
+      if (!scoredIdsRef.current.has(pipe.id) && pipeRight < birdX) {
+        scoredIdsRef.current.add(pipe.id);
+        setScore((s) => s + GAME.pointsPerPipe);
+        const popup = {
+          id: nextPopupIdRef.current++,
+          x: birdX + GAME.birdSize + 8,
+          y: Math.max(y - 28, 40),
+        };
+        setPopups((prev) => [...prev, popup]);
+        playSound(pointPlayer);
+      }
+    }
+    return false;
   }
 
-  // Physics + world update loop
+  // Physics + collision loop
   useEffect(() => {
     if (status !== "playing") return;
     lastTimeRef.current = null;
@@ -254,24 +304,32 @@ export default function GameScreen({
         GAME.maxFallVelocity
       );
 
-      setBirdY((prevY) => prevY + velocityRef.current * dt);
+      birdYRef.current += velocityRef.current * dt;
+
+      const moved = pipesRef.current
+        .map((p) => ({ ...p, x: p.x - GAME.pipeSpeed * dt }))
+        .filter((p) => p.x + GAME.pipeWidth > -20);
+
+      const last = moved[moved.length - 1];
+      if (!last || width - last.x >= GAME.pipeInterval) {
+        moved.push({
+          id: nextPipeIdRef.current++,
+          x: width + GAME.pipeWidth,
+          gapY: randomGapY(groundY),
+        });
+      }
+      pipesRef.current = moved;
+
+      setBirdY(birdYRef.current);
+      setPipes(moved);
       setBgOffset((o) => (o + GAME.backgroundSpeed * dt) % (2 * bgWidth));
 
-      setPipes((prevPipes) => {
-        const moved = prevPipes
-          .map((p) => ({ ...p, x: p.x - GAME.pipeSpeed * dt }))
-          .filter((p) => p.x + GAME.pipeWidth > -20);
-
-        const last = moved[moved.length - 1];
-        if (!last || width - last.x >= GAME.pipeInterval) {
-          moved.push({
-            id: nextPipeIdRef.current++,
-            x: width + GAME.pipeWidth,
-            gapY: randomGapY(groundY),
-          });
-        }
-        return moved;
-      });
+      // Checked in the same frame as the move, and the loop stops right here,
+      // so the frozen "game over" frame is exactly the one where the bird hit.
+      if (checkCollisions(birdYRef.current, moved)) {
+        setStatus("over");
+        return;
+      }
 
       rafRef.current = requestAnimationFrame(step);
     }
@@ -283,48 +341,12 @@ export default function GameScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, width, height]);
 
-  // Collision + scoring, runs after every physics update
   useEffect(() => {
-    if (status !== "playing") return;
-
-    if (birdY <= 0 || birdY + GAME.birdSize >= groundY) {
-      endGame();
-      return;
-    }
-
-    const birdLeft = birdX;
-    const birdRight = birdX + GAME.birdSize;
-
-    for (const pipe of pipes) {
-      const pipeLeft = pipe.x;
-      const pipeRight = pipe.x + GAME.pipeWidth;
-      const overlapsX = birdRight > pipeLeft && birdLeft < pipeRight;
-
-      if (overlapsX) {
-        const gapTop = pipe.gapY - GAME.pipeGap / 2;
-        const gapBottom = pipe.gapY + GAME.pipeGap / 2;
-        if (birdY < gapTop || birdY + GAME.birdSize > gapBottom) {
-          endGame();
-          return;
-        }
-      }
-
-      if (!scoredIdsRef.current.has(pipe.id) && pipeRight < birdLeft) {
-        scoredIdsRef.current.add(pipe.id);
-        setScore((s) => s + GAME.pointsPerPipe);
-        setPopups((prev) => [
-          ...prev,
-          {
-            id: nextPopupIdRef.current++,
-            x: birdX + GAME.birdSize + 8,
-            y: Math.max(birdY - 28, 40),
-          },
-        ]);
-        playSound(pointPlayer);
-      }
-    }
+    if (status !== "over") return;
+    playSound(hitPlayer);
+    onGameOver(score);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [birdY, pipes, status]);
+  }, [status]);
 
   const rotation = Math.max(
     -25,
